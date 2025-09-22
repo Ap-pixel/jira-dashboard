@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Jira Tickets Chart</title>
+    <script type="text/javascript" src="001_Values.js"></script>
+    <script type="text/javascript" src="https://www.gstatic.com/charts/loader.js"></script>
+    <style>
+        #chartsContainer {
+            display: flex;
+            justify-content: space-around;
+        }
+        #centerText {
+            text-align: center;
+            margin: 0 auto;
+        }
+    </style>
+</head>
+<body>
+    <div id="centerText">
+        <h1 style="color:green">Jira KPI-Dashboard</h1>
+        <h3>Übersicht der Kennzahlen von einzelnen Jira-Projekten</h3>
+    </div>
+   
+    <div id="inputContainer">
+        <label for="timeSpan">Geben Sie bitte "Alle" für unbegrenzte Zeit oder eine Anzahl von Tagen ein:</label><br><br>
+        <input type="text" id="timeSpan" placeholder="Alle oder Anzahl der Tage">
+        <select id="selectedProject">
+            <script>
+                jiraProjects.forEach(element => {
+                    let optionsLine = '<option value="' + element.project + '"> ' + element.project + '</option>';
+                    document.writeln(optionsLine);
+                });
+            </script>
+          </select>
+        <button onclick="updateChart()">Bestätigen</button>
+    </div>
+   
+    <div id="createdChartsContainer" style="display: flex; gap: 20px; flex-wrap: wrap;">
+        <div id="typeChart" style="width: 600px; height: 400px;"></div>
+        <div id="statusChart" style="width: 600px; height: 400px;"></div>
+    </div>
+    <div id="resolvedChartsContainer" style="display: flex; gap: 20px; flex-wrap: wrap;">
+        <div id="resolvedChart" style="width: 600px; height: 400px;"></div>
+        <div id="timeToResolveChart" style="width: 600px; height: 400px;"></div>
+    </div>
+   
+    <script>
+        async function fetchJiraApiResponse(apiKey, jiraApiCall) {
+            const headers = {
+                "Authorization": `Bearer ${apiKey}`,
+                "Accept": "application/json"
+            };
+            try {
+                const response = await fetch(jiraApiCall, { headers });
+                if (!response.ok) {
+                    throw new Error(`HTTP error! status: ${response.status}`);
+                }
+                const data = await response.json();
+                return data;
+            } catch (error) {
+                console.error('Error fetching data:', error);
+            }
+        }
+ 
+        async function jiraWrapperCreated(startAt, maxResults, timeSpan) {
+            jqlSearch = jqlSearchProject + '"' + document.getElementById('selectedProject').value + '"';
+            console.log(jqlSearch);
+            if (timeSpan === "Alle") {
+                console.log ("loading all issues, this might take a while")
+            } else {
+                jqlSearch = jqlSearch + ' AND created >= -' + timeSpan + 'd';
+                console.log(jqlSearch);    
+            }
+ 
+            let jiraApiCall = baseUrl + apiSubUrl + jqlSearch + paginationStart + startAt + paginationResults + maxResults;
+            console.log(jiraApiCall);
+            let issueKeys = [];
+            let issueCreats = [];
+            let issueTypes = [];
+            let issueStatuses = [];
+ 
+            const response = await fetchJiraApiResponse(apiKey, jiraApiCall);
+            response.issues.forEach(issue => {
+                
+                issueKeys.push(issue.key);
+                issueCreats.push(new Date(issue.fields.created));
+                issueTypes.push(issue.fields.issuetype.name);
+                issueStatuses.push(issue.fields.status.name);
+            });
+            return {
+                total: response.total,
+                key: issueKeys,
+                created: issueCreats,
+                type: issueTypes,
+                status: issueStatuses,
+            };
+        };
+
+        async function jiraWrapperResolved(startAt, maxResults, timeSpan) {
+            jqlSearch = jqlSearchProject + '"' + document.getElementById('selectedProject').value + '" AND resolution != Unresolved';
+            console.log(jqlSearch);
+            if (timeSpan === "Alle") {
+                console.log ("loading all issues, this might take a while")
+            } else {
+                jqlSearch = jqlSearch + ' AND resolutiondate >= -' + timeSpan + 'd';
+                console.log(jqlSearch);    
+            }
+ 
+            let jiraApiCall = baseUrl + apiSubUrl + jqlSearch + paginationStart + startAt + paginationResults + maxResults;
+            console.log(jiraApiCall);
+            let issueKeys = [];
+            let issueCreats = [];
+            let issueTypes = [];
+            let issueStatuses = [];
+            let issueResolutionDate = [];
+            let issueTimeToResolve = [];
+ 
+            const response = await fetchJiraApiResponse(apiKey, jiraApiCall);
+            response.issues.forEach(issue => {
+                
+                issueKeys.push(issue.key);
+                issueCreats.push(new Date(issue.fields.created));
+                issueTypes.push(issue.fields.issuetype.name);
+                issueResolutionDate.push(new Date(issue.fields.resolutiondate));
+                issueTimeToResolve.push((new Date(issue.fields.resolutiondate) - new Date(issue.fields.created))/(1000 * 60)); // in minutes
+            });
+
+            return {
+                total: response.total,
+                key: issueKeys,
+                created: issueCreats,
+                type: issueTypes,
+                timeToResolve: issueTimeToResolve
+            };
+        };
+ 
+        const processData = (issues, dataType) => {
+            const typeCount = issues.reduce((acc, issue) => {
+                var type;
+                switch(dataType){
+                    case 'type':
+                        type = issue.type;
+                        break;
+                    case 'status':
+                        type = issue.status;
+                        break;
+                    default:
+                    
+                }
+                acc[type] = (acc[type] || 0) + 1;
+                return acc;
+            }, {});
+            return typeCount;
+        };
+
+        function drawLineChart(elementId, arrayData, title) {
+            const data = google.visualization.arrayToDataTable(arrayData);
+            const options = {
+                title: title,
+                vAxis: {
+                    title: 'Lösungsdauer in Minuten', 
+                    format: '#'
+                },
+                legend: {position: 'right'},
+            };
+
+            const chart = new google.visualization.LineChart(document.getElementById(elementId));
+            chart.draw(data, options);
+        }      
+       
+        function drawColumnChart(elementId, arrayData, title) {
+ 
+            const data = google.visualization.arrayToDataTable(arrayData);
+            const options = {
+                title: title,
+                vAxis: { 
+                    format: '#',
+                    minValue: 0
+                },
+                legend: {position: 'none'}
+                };
+ 
+            const chart = new google.visualization.ColumnChart(document.getElementById(elementId));
+            chart.draw(data, options);
+        }
+ 
+ 
+        function drawPieChart(objectEntries, elementId, chartTitle){
+            const data = google.visualization.arrayToDataTable([
+                ['Type', 'Count'],
+                ...Object.entries(objectEntries)
+            ]);
+ 
+            const options = {
+                pieHole: 0.4,
+                colors: ['#EE6A50', '#3CB371', '#4F94CD', '#8B7D6B', '#FFC125', '#CD9B9B'],
+                pieSliceText: 'value',
+                title: chartTitle,
+                legend: {
+                    position: 'right',
+                    textStyle: { fontSize: 12 },
+                    alignment: 'center'
+                },
+                chartArea: {
+                    width: '80%',
+                    height: '80%'
+                }
+            };
+ 
+            const chart = new google.visualization.PieChart(document.getElementById(elementId));
+            chart.draw(data, options);
+        }
+ 
+        async function updateChart() {
+            const timeSpanInput = document.getElementById('timeSpan').value;
+            let timeSpan = timeSpanInput === "Alle" ? "Alle" : parseInt(timeSpanInput, 10);
+            let startAt = 0;
+            let maxResults = 50;
+            let stopAt = startAt + maxResults + 1;
+            let allIssuesCreated = [];
+            let allIssuesResolved = [];
+            let totalCreated = 0;
+            let totalResolved = 0;
+ 
+            do {
+                const response = await jiraWrapperCreated(startAt, maxResults, timeSpan);
+                for (let i = 0; i < maxResults; i++) {
+                    if (response.key[i]) {
+                        allIssuesCreated.push({
+                            key: response.key[i],
+                            created: response.created[i],
+                            type: response.type[i],
+                            status: response.status[i],
+                        });
+                    }
+                }
+                stopAt = response.total;
+                startAt += maxResults;
+                totalCreated = response.total;
+                
+            } while (stopAt > startAt);
+            startAt = 0;
+            
+            do {
+                const responseResolved = await jiraWrapperResolved(startAt, maxResults, timeSpan);
+                for (i = 0; i < maxResults; i++) {
+                    if (responseResolved.key[i]) {
+                        allIssuesResolved.push({
+                            key: responseResolved.key[i],
+                            created: responseResolved.created[i],
+                            type: responseResolved.type[i],
+                            timeToResolve: responseResolved.timeToResolve[i],
+                        });
+                    }
+                }
+                stopAt = responseResolved.total;
+                startAt += maxResults;
+                totalResolved= responseResolved.total;
+
+            } while (stopAt > startAt);
+            
+            const typeCount = processData(allIssuesCreated, 'type');
+            const statusCount = processData(allIssuesCreated, 'status');
+
+            const resolutionData = [
+                ['Tickets', 'Anzahl', { role: "style" } ],
+                ['Erstellt', totalCreated, '#EE6A50'],
+                ['Gelöst', totalResolved, '#3CB371']
+            ];
+
+            const timeToResolveData = [
+                ['Ticket', 'TTR'],
+                ...allIssuesResolved.map(ticket => [ticket.key, ticket.timeToResolve])
+            ];
+            const totalTTRs = timeToResolveData.slice(1).reduce((sum, row) => sum + row[1], 0);
+            const avgTtr = totalTTRs / (timeToResolveData.length - 1);
+            const ttrChartData = [
+                ['Ticket', 'Lösungszeit', 'Durchschnitt'],
+                ...timeToResolveData.slice(1).map(row => [row[0], row[1], avgTtr])
+            ];
+            
+
+            console.log(timeToResolveData);
+    
+            google.charts.load('current', {'packages':['corechart']});
+            google.charts.setOnLoadCallback(() => {
+                drawPieChart(typeCount, 'typeChart', 'Übersicht der geöffneten Tickets nach Typ');
+                drawPieChart(statusCount, 'statusChart', 'Übersicht der geöffnenten Tickets nach Status');
+                drawColumnChart('resolvedChart', resolutionData, 'Übersicht der erstellten und gelösten Tickets');
+                drawLineChart('timeToResolveChart', ttrChartData, 'Übersicht der Lösungsdauer per Ticket');
+            });
+        }
+    </script>
+</body>
+</html>
